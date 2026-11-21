@@ -20,6 +20,7 @@ import { toDigest, senderAllowed, redactNames } from "./digest.js";
 import { stableSystem, datesSystem, cleanTurns } from "./prompt.js";
 import { issueSession, readSession, cookieValue, verifyTurnstile } from "./session.js";
 import { logEvent, logQA, pruneLogs } from "./log.js";
+import { adminReport } from "./admin.js";
 
 const KEEP_DAYS = 90;           // stored digests expire after this
 const DIGESTS_IN_PROMPT = 10;   // newest N go to Claude
@@ -151,10 +152,18 @@ async function ask(request, env, ctx) {
 
 export default {
   async fetch(request, env, ctx) {
-    const base = "/" + String(env.PORTAL_PATH || "").trim().replace(/^["']+|["']+$/g, "").replace(/^\/+|\/+$/g, "");
+    const toPath = v => "/" + String(v || "").trim().replace(/^["']+|["']+$/g, "").replace(/^\/+|\/+$/g, "");
+    const base = toPath(env.PORTAL_PATH);
     if (base === "/" || base.length < 17) return notFound(); // refuse to run on a guessable path
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "");
+
+    // Usage report: its own secret path plus a password; off unless both are set.
+    const admin = toPath(env.ADMIN_PATH);
+    if (admin.length >= 17 && admin !== base && env.ADMIN_PASSWORD && path === admin && request.method === "GET") {
+      const [d] = await latestDigests(env, 1);
+      return adminReport(request, env, admin, d ? d.label : null);
+    }
 
     if (path === base && request.method === "GET") {
       logEvent(env, ctx, "page", await sessionId(request, env));

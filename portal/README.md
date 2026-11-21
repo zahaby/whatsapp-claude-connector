@@ -222,3 +222,23 @@ Questions that went wrong:
 SELECT datetime(ts, '+2 hours') AS cairo_time, error, question FROM qa
 WHERE error IS NOT NULL ORDER BY id DESC LIMIT 20;
 ```
+
+## Report page (no Cloudflare login)
+
+A password-protected report at its own secret path: visitors, logins, questions, answer rate, average
+answer time, estimated API cost, a per-day table, errors, and the latest questions and answers with
+search and a CSV download (7, 14, 30 or 90 days). It needs the usage log above, and is off until both
+secrets are set:
+
+```bash
+npx wrangler secret put ADMIN_PATH
+```
+
+Use a new random value (same `node -e ...` command as for `PORTAL_PATH`, but a different result).
+
+```bash
+npx wrangler secret put ADMIN_PASSWORD
+```
+
+Then open `https://school.<your-domain>/<ADMIN_PATH>`; the browser asks for a username (anything) and the
+password. Never share this link with parents: it shows every question and answer.

@@ -46,3 +46,5 @@ REQUIRE_DKIM = "true"
 #   REDACT_NAMES       names to hide from parents, comma-separated (child, parents; Latin and Arabic spellings)
 #   TURNSTILE_SITE_KEY   Cloudflare Turnstile widget site key (human check before questions)
 #   TURNSTILE_SECRET_KEY Turnstile secret key; also signs the 12-hour visitor cookie
+#   ADMIN_PATH         secret path of the usage report page (at least 16 characters, different from PORTAL_PATH)
+#   ADMIN_PASSWORD     password for the report page (any username)
