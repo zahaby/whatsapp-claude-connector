@@ -19,6 +19,7 @@ import PAGE from "./page.html";
 import { toDigest, senderAllowed, redactNames } from "./digest.js";
 import { stableSystem, datesSystem, cleanTurns } from "./prompt.js";
 import { issueSession, readSession, cookieValue, verifyTurnstile } from "./session.js";
+import { logEvent, logQA, pruneLogs } from "./log.js";
 
 const KEEP_DAYS = 90;           // stored digests expire after this
 const DIGESTS_IN_PROMPT = 10;   // newest N go to Claude
@@ -76,19 +77,20 @@ async function sessionId(request, env) {
   return readSession(secretKey(env), cookieValue(request.headers.get("cookie"), COOKIE));
 }
 
-async function verify(request, env, base) {
+async function verify(request, env, base, ctx) {
   if (!captchaOn(env)) return json({ verified: true });
   let payload;
   try { payload = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
   const ok = await verifyTurnstile(secretKey(env), payload && payload.token, request.headers.get("cf-connecting-ip"));
-  if (!ok) return json({ error: "verify_failed" }, 403);
+  if (!ok) { logEvent(env, ctx, "verify_fail"); return json({ error: "verify_failed" }, 403); }
   const value = await issueSession(secretKey(env), SESSION_HOURS * 3600);
+  logEvent(env, ctx, "verify_ok", value.split(".")[0]);
   const res = json({ verified: true });
   res.headers.append("set-cookie", `${COOKIE}=${value}; Path=${base}; Max-Age=${SESSION_HOURS * 3600}; HttpOnly; Secure; SameSite=Strict`);
   return res;
 }
 
-async function ask(request, env) {
+async function ask(request, env, ctx) {
   let sid = null;
   if (captchaOn(env)) {
     sid = await sessionId(request, env);
@@ -99,11 +101,24 @@ async function ask(request, env) {
   const turns = cleanTurns(payload && payload.messages);
   if (!turns) return json({ error: "bad_request" }, 400);
 
+  const started = Date.now();
+  const question = turns[turns.length - 1].content;
+  let from = null;
+  const record = extra => logQA(env, ctx, { sid, question, from, ms: Date.now() - started, ...extra });
+  const fail = (error, status) => { record({ error }); return json({ error }, status); };
+
   const digests = await latestDigests(env, DIGESTS_IN_PROMPT);
-  if (!digests.length) return json({ error: "no_data" }, 409);
+  if (!digests.length) return fail("no_data", 409);
+  from = digests[0].label;
   const day = cairoDay();
-  if (sid && !(await underCap(env, `s:${sid}:${day}`, Number(env.SESSION_QUESTION_LIMIT || 30)))) return json({ error: "visitor_limit" }, 429);
-  if (!(await underCap(env, `q:${day}`, Number(env.DAILY_QUESTION_LIMIT || 100)))) return json({ error: "daily_limit" }, 429);
+  if (sid && !(await underCap(env, `s:${sid}:${day}`, Number(env.SESSION_QUESTION_LIMIT || 30)))) {
+    logEvent(env, ctx, "limit_visitor", sid);
+    return fail("visitor_limit", 429);
+  }
+  if (!(await underCap(env, `q:${day}`, Number(env.DAILY_QUESTION_LIMIT || 100)))) {
+    logEvent(env, ctx, "limit_daily", sid);
+    return fail("daily_limit", 429);
+  }
 
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   try {
@@ -119,27 +134,30 @@ async function ask(request, env) {
       ],
       messages: turns,
     });
-    if (response.stop_reason === "refusal") return json({ error: "refused" }, 422);
+    const meta = { model: response.model, usage: response.usage };
+    if (response.stop_reason === "refusal") { record({ ...meta, error: "refused" }); return json({ error: "refused" }, 422); }
     const answer = response.content.filter(b => b.type === "text").map(b => b.text).join("").trim();
-    if (!answer) return json({ error: "empty" }, 502);
-    return json({ answer, from: digests[0].label });
+    if (!answer) { record({ ...meta, error: "empty" }); return json({ error: "empty" }, 502); }
+    record({ ...meta, answer });
+    return json({ answer, from });
   } catch (error) {
-    if (error instanceof Anthropic.RateLimitError) return json({ error: "busy" }, 429);
-    if (error instanceof Anthropic.AuthenticationError) { console.error("Anthropic API key rejected"); return json({ error: "config" }, 500); }
-    if (error instanceof Anthropic.APIError) { console.error(`Anthropic API error ${error.status}`); return json({ error: "upstream" }, 502); }
+    if (error instanceof Anthropic.RateLimitError) return fail("busy", 429);
+    if (error instanceof Anthropic.AuthenticationError) { console.error("Anthropic API key rejected"); return fail("config", 500); }
+    if (error instanceof Anthropic.APIError) { console.error(`Anthropic API error ${error.status}`); return fail("upstream", 502); }
     console.error("ask failed", error && error.message);
-    return json({ error: "upstream" }, 502);
+    return fail("upstream", 502);
   }
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const base = "/" + String(env.PORTAL_PATH || "").trim().replace(/^["']+|["']+$/g, "").replace(/^\/+|\/+$/g, "");
     if (base === "/" || base.length < 17) return notFound(); // refuse to run on a guessable path
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "");
 
     if (path === base && request.method === "GET") {
+      logEvent(env, ctx, "page", await sessionId(request, env));
       const html = PAGE
         .replaceAll("__CLASS__", escapeHtml(env.CLASS_NAME || "Class"))
         .replaceAll("__BASE__", escapeHtml(base));
@@ -163,9 +181,14 @@ export default {
       if (!captchaOn(env)) return json({ verified: true });
       return json({ verified: Boolean(await sessionId(request, env)), siteKey: siteKey(env) });
     }
-    if (path === `${base}/api/verify` && request.method === "POST") return verify(request, env, base);
-    if (path === `${base}/api/ask` && request.method === "POST") return ask(request, env);
+    if (path === `${base}/api/verify` && request.method === "POST") return verify(request, env, base, ctx);
+    if (path === `${base}/api/ask` && request.method === "POST") return ask(request, env, ctx);
     return notFound();
+  },
+
+  // Nightly cron (wrangler.toml [triggers]): drop log rows older than LOG_DAYS.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(pruneLogs(env));
   },
 
   async email(message, env) {

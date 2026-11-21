@@ -165,3 +165,60 @@ limit on it).
 - **"What did my child take today?"** Answers are only as detailed as the digests. To get day-by-day lesson content, add a short
 **"Taught this week"** section to the scheduled task's email (from the Arabic/Islamic weekly
 plans etc.). The Worker stores the whole email, and the chat already looks for that section.
+
+## Usage log (optional, free)
+
+Page views, human checks ("logins"), limit hits, and every question with its answer are stored in a
+Cloudflare D1 database (free tier: 5 GB, 100,000 writes a day). No IP addresses or names: `sid` is the
+anonymous 12-hour visitor session. Rows older than `LOG_DAYS` (default 90) are deleted every night.
+The page tells parents their questions are saved.
+
+Set it up once, in the `portal` folder:
+
+```bash
+npx wrangler d1 create school-desk-logs
+```
+
+Paste the printed `database_id` into `wrangler.toml` (replace `REPLACE_WITH_D1_DATABASE_ID`), then:
+
+```bash
+npx wrangler d1 execute school-desk-logs --remote --file=schema.sql
+```
+
+```bash
+npm run deploy
+```
+
+Read it in the Cloudflare dashboard → **Storage & Databases** → **D1** → `school-desk-logs` → **Console**,
+or from the command line with `npx wrangler d1 execute school-desk-logs --remote --command "<SQL>"`.
+
+Visitors and questions per day (Cairo time):
+
+```sql
+SELECT date(ts, '+2 hours') AS day,
+       SUM(kind = 'verify_ok')   AS logins,
+       SUM(kind = 'page')        AS page_views,
+       COUNT(DISTINCT sid)       AS visitors
+FROM events GROUP BY day ORDER BY day DESC LIMIT 14;
+```
+
+```sql
+SELECT date(ts, '+2 hours') AS day, COUNT(*) AS questions,
+       SUM(error IS NULL) AS answered, ROUND(AVG(ms) / 1000.0, 1) AS avg_seconds,
+       SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens
+FROM qa GROUP BY day ORDER BY day DESC LIMIT 14;
+```
+
+Latest questions and answers:
+
+```sql
+SELECT datetime(ts, '+2 hours') AS cairo_time, question, answer, error, from_label
+FROM qa ORDER BY id DESC LIMIT 20;
+```
+
+Questions that went wrong:
+
+```sql
+SELECT datetime(ts, '+2 hours') AS cairo_time, error, question FROM qa
+WHERE error IS NOT NULL ORDER BY id DESC LIMIT 20;
+```

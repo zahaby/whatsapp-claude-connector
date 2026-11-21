@@ -12,6 +12,17 @@ workers_dev = false
 binding = "DIGESTS"
 id = "REPLACE_WITH_KV_NAMESPACE_ID"   # from: npx wrangler kv namespace create DIGESTS
 
+# Usage log (free tier). Create with: npx wrangler d1 create school-desk-logs
+# then paste the printed database_id here and apply schema.sql (see README).
+[[d1_databases]]
+binding = "LOGS"
+database_name = "school-desk-logs"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Nightly log cleanup (02:15 UTC).
+[triggers]
+crons = ["15 2 * * *"]
+
 [[rules]]
 type = "Text"
 globs = ["**/*.html"]
@@ -23,7 +34,8 @@ MODEL = "claude-opus-5-5"
 EFFORT = "low"
 DAILY_QUESTION_LIMIT = "300"
 UPDATE_TIMES = "about 7 AM, 3 PM, 6 PM and 9 PM"   # when the Blended task runs; told to Claude
-SESSION_QUESTION_LIMIT = "30"     # per visitor (per passed human check) per day
+SESSION_QUESTION_LIMIT = "30"
+LOG_DAYS = "90"                   # delete log rows older than this     # per visitor (per passed human check) per day
 REQUIRE_DKIM = "true"
 
 # Secrets (set with `npx wrangler secret put <NAME>`, never commit them):
