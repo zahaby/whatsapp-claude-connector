@@ -85,6 +85,8 @@ test("system prompt lists the newest digest first, includes taught notes and is 
   assert.match(s, /TAUGHT \/ COVERED[^]*Arabic – Sun: ف/);
   assert.match(s, /parents of children in Year 1E/);
   assert.match(s, /Share class-wide information only/);
+  assert.match(s, /build the list of deliverables from ALL the updates/);
+  assert.match(s, /source in square brackets/);
   assert.match(s, /runs at about 6 PM and 9 PM Cairo time/);
   assert.match(stableSystem({ className: "Y", digests: [], updateTimes: "about 7 AM and 3 PM" }), /runs at about 7 AM and 3 PM/);
   assert.doesNotMatch(s, /\bson\b/);
