@@ -17,7 +17,7 @@ Then check:
 powershell -ExecutionPolicy Bypass -File windows\status.ps1
 ```
 
-Good = 3× `running`, `local health: ok`, `public health: ok`.
+Good = 3× `running`, `local health: ok`, `public health: ok`, `watchdog: on`.
 If anything is DOWN or STOPPED:
 
 ```powershell
@@ -32,7 +32,8 @@ powershell -ExecutionPolicy Bypass -File windows\start.ps1
 |---|---|
 | Check everything | `windows\status.ps1` |
 | Start / restart everything | `windows\start.ps1` |
-| Stop everything (cuts remote access) | `windows\stop.ps1` |
+| Stop everything (cuts remote access; the watchdog stays paused until `start`) | `windows\stop.ps1` |
+| Watchdog: install / remove / status | `windows\watchdog.ps1 -Install` · `-Uninstall` · `-Status` |
 | Daily summary: status (group, last post) | `windows\daily-summary.ps1 status` |
 | Daily summary: allow the next post now | `windows\daily-summary.ps1 reset-limit` |
 | Daily summary: on / off | `windows\daily-summary.ps1 on` · `windows\daily-summary.ps1 off` |
@@ -70,6 +71,7 @@ git checkout main; git pull; powershell -ExecutionPolicy Bypass -File windows\st
 
 ## Keep in mind
 
+* A **watchdog** (a Windows scheduled task, every 5 minutes) starts any service that stopped by itself, within about 6 minutes. It never touches a running service, and it does nothing after `stop` until you run `start`. Its log: `%LOCALAPPDATA%\wa-connector\logs\watchdog.log`.
 * Services start when you **log in**, not at boot: after an unattended restart (e.g. Windows Update at night) nothing runs until someone logs in.
 * The PC must be **on and awake** at 12 AM: Settings → System → Power → Sleep: **Never** when plugged in.
 * Links and videos: ask Claude *"what links and videos were shared in Family today?"*. Long videos take a few minutes to transcribe; if it says "still processing", ask again later.

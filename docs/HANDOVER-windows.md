@@ -1,6 +1,6 @@
 # WhatsApp connector on Windows: one-page handover
 
-**What runs on the PC** (started at login by a shortcut in your Startup folder; each restarts itself if it crashes):
+**What runs on the PC** (started at login by a shortcut in your Startup folder; each restarts itself if it crashes, and a watchdog task starts any whose supervisor has gone, every 5 minutes):
 `bridge` (WhatsApp link) · `connector` (Claude tools, 127.0.0.1:8765, admin port 8766) · `tunnel` (Cloudflare, gives the iPhone access).
 Code: `%USERPROFILE%\wa-connector`. Upstream bridge: `%USERPROFILE%\whatsapp-mcp`. Logs: `%LOCALAPPDATA%\wa-connector\logs`.
 Run every command below from `%USERPROFILE%\wa-connector` as `powershell -ExecutionPolicy Bypass -File windows\<script>.ps1`.

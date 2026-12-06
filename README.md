@@ -63,6 +63,8 @@ windows/                     WINDOWS PLATFORM LAYER (Windows PowerShell 5.1, no 
   install.ps1 link-whatsapp.ps1 setup-tunnel.ps1 start.ps1 stop.ps1 status.ps1
   sending.ps1 rotate-token.ps1 connector-url.ps1 daily-summary.ps1 media-setup.ps1   same as macOS
   supervise.ps1              keeps a service running, restarts it if it crashes
+  watchdog.ps1               every 5 min (scheduled task): starts a service whose supervisor is gone
+  run-hidden.vbs             runs the watchdog with no window
   common.ps1                 shared helpers
 docs/HANDOVER.md             one-page restart / re-link note (macOS)
 docs/HANDOVER-windows.md     the same for Windows
@@ -127,7 +129,7 @@ How it differs from macOS, and why:
 
 | | macOS | Windows |
 |---|---|---|
-| Background services | launchd agents | hidden `supervise.ps1` per service (restarts on crash) + a Startup-folder shortcut. No admin rights, no Task Scheduler. |
+| Background services | launchd agents | hidden `supervise.ps1` per service (restarts on crash) + a Startup-folder shortcut, + a per-user scheduled task (`watchdog.ps1`, every 5 min) that starts a service whose supervisor is gone. No admin rights. |
 | Local admin channel | owner-only Unix socket | loopback port `MCP_ADMIN_PORT` (default `MCP_PORT`+1), bound exclusively. Python on Windows has no Unix sockets. |
 | `.env` protection | `chmod 600` | ACL: inheritance removed, only your account |
 | Bridge build | `go build` | `go build` with `CGO_ENABLED=1` and gcc (WinLibs) |

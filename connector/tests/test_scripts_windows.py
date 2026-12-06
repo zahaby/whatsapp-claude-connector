@@ -65,6 +65,7 @@ class Env:
             "WA_LOG_DIR": str(self.logs),
             "WA_STARTUP_DIR": str(self.startup),
             "WA_SERVICES": "connector",      # bridge/tunnel need the real WhatsApp/Cloudflare binaries
+            "WA_SKIP_WATCHDOG_TASK": "1",    # install.ps1 must not register a real scheduled task here
             "WA_RESTART_TIMEOUT": "30",
             "WA_RESTART_DELAY": "1",
             "UPSTREAM": str(tmp / "upstream"),
@@ -247,6 +248,82 @@ def test_supervisor_restarts_crashed_connector(running):
     else:
         pytest.fail("supervisor did not restart the connector")
     assert running.status(running.get("MCP_AUTH_TOKEN")) == 200
+
+
+def supervisor_pids(env, kind="connector") -> list[int]:
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object { "
+          "$_.CommandLine -and $_.CommandLine.Contains('supervise.ps1') -and "
+          f"$_.CommandLine.Contains('-Kind {kind}') }} | ForEach-Object {{ $_.ProcessId }}")
+    out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                         timeout=60, env=env.vars).stdout
+    return [int(x) for x in out.split() if x.strip().isdigit()]
+
+
+def watchdog_log(env) -> str:
+    f = env.logs / "watchdog.log"
+    return f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+
+
+def test_watchdog_restarts_connector_whose_supervisor_died(running):
+    """5 Dec: the connector AND its supervisor vanished together; nothing restarted them."""
+    sup = supervisor_pids(running)
+    assert sup
+    for pid in sup + running.connector_pids():
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+    deadline = time.monotonic() + 15
+    while running.healthy() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    assert not running.healthy() and supervisor_pids(running) == []
+    r = running.run("watchdog.ps1", WA_WATCHDOG_CONFIRM_SECONDS="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert running.healthy()
+    assert len(supervisor_pids(running)) == 1
+    assert running.status(running.get("MCP_AUTH_TOKEN")) == 200
+    assert "started connector" in watchdog_log(running)
+
+
+def test_watchdog_leaves_a_deliberate_stop_alone(running):
+    assert running.run("stop.ps1").returncode == 0
+    r = running.run("watchdog.ps1", WA_WATCHDOG_CONFIRM_SECONDS="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not running.healthy() and running.connector_pids() == []
+    assert watchdog_log(running) == ""
+    assert "watchdog stays paused" in running.run("stop.ps1").stdout
+    r = running.run("start.ps1")                     # start resumes normal operation
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (running.logs / "stopped-by-user").exists()
+
+
+def test_watchdog_does_nothing_when_everything_runs(running):
+    before = sorted(running.connector_pids())
+    t0 = time.monotonic()
+    r = running.run("watchdog.ps1", WA_WATCHDOG_CONFIRM_SECONDS="30")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert time.monotonic() - t0 < 25                 # no confirmation wait: nothing was down
+    assert sorted(running.connector_pids()) == before
+    assert watchdog_log(running) == ""
+
+
+def test_watchdog_install_status_uninstall(env):
+    env.write_env()
+    name = f"wa-connector watchdog test {os.getpid()}"
+    query = (f"$t = Get-ScheduledTask -TaskName '{name}' -ErrorAction SilentlyContinue; "
+             "if ($t) { $t.Actions[0].Execute; $t.Actions[0].Arguments; $t.Triggers.Count } else { 'none' }")
+    try:
+        r = env.run("watchdog.ps1", "-Install", WA_WATCHDOG_TASK=name)
+        assert r.returncode == 0 and "Watchdog installed" in r.stdout, r.stdout + r.stderr
+        out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", query], capture_output=True, text=True,
+                             timeout=60).stdout.splitlines()
+        assert out[0].lower().endswith("wscript.exe"), out
+        assert "run-hidden.vbs" in out[1] and "watchdog.ps1" in out[1], out
+        assert out[2].strip() == "2", out             # every 5 minutes + at login
+        assert "installed" in env.run("watchdog.ps1", "-Status", WA_WATCHDOG_TASK=name).stdout
+        assert "watchdog: on" in env.run("status.ps1", WA_WATCHDOG_TASK=name).stdout
+    finally:
+        env.run("watchdog.ps1", "-Uninstall", WA_WATCHDOG_TASK=name)
+    out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", query], capture_output=True, text=True,
+                         timeout=60).stdout
+    assert out.strip() == "none"
 
 
 def test_start_fails_when_service_does_not_come_up(env):

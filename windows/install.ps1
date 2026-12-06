@@ -69,6 +69,11 @@ $sc.WindowStyle = 7   # minimised
 $sc.Description = 'WhatsApp-Claude connector'
 $sc.Save()
 
+if ($env:WA_SKIP_WATCHDOG_TASK -ne '1') {
+    Write-Output '==> Watchdog (starts a stopped service again within ~6 minutes)'
+    & "$PSScriptRoot\watchdog.ps1" -Install
+}
+
 $desktopCfg = Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'
 $entry = @{ mcpServers = @{ 'whatsapp-family' = @{ command = $Py; args = @($ServerPy, '--transport', 'stdio') } } } |
          ConvertTo-Json -Depth 5

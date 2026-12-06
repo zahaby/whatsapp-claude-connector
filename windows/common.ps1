@@ -42,6 +42,8 @@ $BridgeExe      = Join-Path $BridgeDir 'whatsapp-bridge.exe'
 $TunnelConfig   = Join-Path $HOME '.cloudflared\wa-connector.yml'
 $Services       = @((Get-Setting 'WA_SERVICES' 'bridge,connector,tunnel').Split(',') | Where-Object { $_ })
 $Supervisor     = Join-Path $PSScriptRoot 'supervise.ps1'
+# Written by stop.ps1, removed by start.ps1: while it exists the watchdog leaves everything stopped.
+$StopMarker     = Join-Path $Logs 'stopped-by-user'
 $WinPS          = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:WA_CONFIG  = $EnvFile   # verify.py / server.py read the same file
 
@@ -189,12 +191,21 @@ function Stop-WaService([string]$Svc) {
 }
 
 function Start-WaService([string]$Svc) {
-    if (Test-ServiceRunning $Svc) { return }
-    if ($env:WA_TEST_FAULT -eq 'start-noop') { return }   # test: "started" but nothing runs
-    New-Item -ItemType Directory -Force -Path $Logs | Out-Null
-    $psArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Supervisor`" -Kind $Svc"
-    Start-Process -FilePath $WinPS -ArgumentList $psArgs -WindowStyle Hidden | Out-Null
-    if (-not (Wait-Until { Test-ServiceRunning $Svc } 10)) { throw "could not start $Svc" }
+    # One starter at a time per service (a script and the watchdog could
+    # otherwise both see it stopped and start two supervisors).
+    $mutex = New-Object System.Threading.Mutex($false, "Local\wa-connector-start-$Svc")
+    try { [void]$mutex.WaitOne(30000) } catch [System.Threading.AbandonedMutexException] { }
+    try {
+        if (Test-ServiceRunning $Svc) { return }
+        if ($env:WA_TEST_FAULT -eq 'start-noop') { return }   # test: "started" but nothing runs
+        New-Item -ItemType Directory -Force -Path $Logs | Out-Null
+        $psArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Supervisor`" -Kind $Svc"
+        Start-Process -FilePath $WinPS -ArgumentList $psArgs -WindowStyle Hidden | Out-Null
+        if (-not (Wait-Until { Test-ServiceRunning $Svc } 10)) { throw "could not start $Svc" }
+    } finally {
+        try { $mutex.ReleaseMutex() } catch { }
+        $mutex.Dispose()
+    }
 }
 
 # One health check over TLS that trusts only the connector's own certificate
