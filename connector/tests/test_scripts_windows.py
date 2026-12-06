@@ -251,9 +251,12 @@ def test_supervisor_restarts_crashed_connector(running):
 
 
 def supervisor_pids(env, kind="connector") -> list[int]:
-    ps = ("Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object { "
-          "$_.CommandLine -and $_.CommandLine.Contains('supervise.ps1') -and "
-          f"$_.CommandLine.Contains('-Kind {kind}') }} | ForEach-Object {{ $_.ProcessId }}")
+    # Needles are assembled at run time so this query's own command line
+    # (which also runs powershell.exe) never matches them.
+    ps = ("$a = 'supervise' + '.ps1'; $b = '-Kind ' + '" + kind + "'; "
+          "Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object { "
+          "$_.CommandLine -and $_.CommandLine.Contains($a) -and $_.CommandLine.Contains($b) } | "
+          "ForEach-Object { $_.ProcessId }")
     out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", ps], capture_output=True, text=True,
                          timeout=60, env=env.vars).stdout
     return [int(x) for x in out.split() if x.strip().isdigit()]
